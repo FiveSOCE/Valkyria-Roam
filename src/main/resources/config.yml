@@ -1,0 +1,14 @@
+# Disabled until a validated camera/body backend is installed.
+enabled: false
+default-distance: 25
+maximum-distance: 300
+distance-permissions: [25, 50, 75, 100, 125, 150, 200, 250, 300]
+cooldown-seconds: 30
+messages:
+  unavailable: '&cRoaming is unavailable until the camera backend is validated.'
+  disabled: '&cRoaming is disabled.'
+  combat: '&cYou cannot roam during combat.'
+  cooldown: '&cWait %seconds%s before roaming again.'
+  entered: '&dRoaming enabled. Use /roam to return.'
+  exited: '&7Roaming disabled.'
+  actionbar: '&d&lROAMING &8| &f%distance% / %limit% Blocks &8| &7/roam to return'
