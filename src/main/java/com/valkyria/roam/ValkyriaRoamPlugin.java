@@ -15,11 +15,15 @@ import java.util.*;
 
 public final class ValkyriaRoamPlugin extends JavaPlugin implements Listener, CommandExecutor {
     private record Session(Location origin, int radius, RoamCameraBackend backend) {}
+    private SpectatorBackend nativeBackend;
     private final Map<UUID, Session> sessions = new HashMap<>();
     private final Map<UUID, Long> cooldowns = new HashMap<>();
 
     @Override public void onEnable() {
         saveDefaultConfig();
+        nativeBackend = new SpectatorBackend(this);
+        Bukkit.getServicesManager().register(RoamCameraBackend.class,nativeBackend,this,org.bukkit.plugin.ServicePriority.Normal);
+        for (Player p : Bukkit.getOnlinePlayers()) recover(p);
         Objects.requireNonNull(getCommand("roam")).setExecutor(this);
         Objects.requireNonNull(getCommand("roamadmin")).setExecutor(this);
         Bukkit.getPluginManager().registerEvents(this,this);
@@ -28,6 +32,7 @@ public final class ValkyriaRoamPlugin extends JavaPlugin implements Listener, Co
 
     @Override public void onDisable() {
         for (Player p : Bukkit.getOnlinePlayers()) end(p,false);
+        Bukkit.getServicesManager().unregisterAll(this);
     }
 
     public boolean isRoaming(UUID id) { return sessions.containsKey(id); }
@@ -58,16 +63,18 @@ public final class ValkyriaRoamPlugin extends JavaPlugin implements Listener, Co
         if(isRoaming(p.getUniqueId())){end(p,true);return true;}
         if(!p.hasPermission("valkyriaroam.use"))return true;
         if(!getConfig().getBoolean("enabled",false)){message(p,"disabled");return true;}
+        if(nativeBackend.pending(p)){recover(p);return true;}
         if(!combatClear(p)){message(p,"combat");return true;}
         if(p.getGameMode()!=GameMode.SURVIVAL || p.isDead() || p.isInsideVehicle() || p.isFlying() || p.isInvulnerable() || p.isGliding()) {message(p,"unavailable");return true;}
         long remaining=cooldowns.getOrDefault(p.getUniqueId(),0L)-System.currentTimeMillis();
         if(remaining>0){p.sendMessage(text(getConfig().getString("messages.cooldown","&cWait %seconds%s.").replace("%seconds%",Long.toString((remaining+999)/1000))));return true;}
-        RoamCameraBackend backend=Bukkit.getServicesManager().load(RoamCameraBackend.class);
+        RoamCameraBackend backend=nativeBackend;
         if(backend==null||!backend.available()){message(p,"unavailable");return true;}
         Location origin=p.getLocation().clone();
         int radius=radius(p);
         if(radius<=0){message(p,"unavailable");return true;}
         try {
+            p.closeInventory();
             backend.begin(p,origin.clone(),radius);
             sessions.put(p.getUniqueId(),new Session(origin,radius,backend));
             message(p,"entered");
@@ -113,8 +120,8 @@ public final class ValkyriaRoamPlugin extends JavaPlugin implements Listener, Co
             Player p=Bukkit.getPlayer(id);if(p==null)continue;
             Session s=sessions.get(id);
             try{
-                if(!s.backend().available()||!p.hasPermission("valkyriaroam.use")||!combatClear(p)||p.isDead()||p.getGameMode()!=GameMode.SURVIVAL
-                    ||p.isInvulnerable()||p.getWorld()!=s.origin().getWorld()||p.getLocation().distanceSquared(s.origin())>0.01){end(p,true);continue;}
+                if(!s.backend().available()||!p.hasPermission("valkyriaroam.use")||!combatClear(p)||p.isDead()||p.getGameMode()!=GameMode.SPECTATOR
+                    ||!nativeBackend.bodyValid(p)||p.getWorld()!=s.origin().getWorld()||p.getSpectatorTarget()!=null){end(p,true);continue;}
                 Location camera=s.backend().cameraLocation(p);
                 if(camera==null||camera.getWorld()!=s.origin().getWorld()||!Double.isFinite(camera.getX())||!Double.isFinite(camera.getY())||!Double.isFinite(camera.getZ())){end(p,true);continue;}
                 double distance=camera.distance(s.origin());
@@ -135,13 +142,47 @@ public final class ValkyriaRoamPlugin extends JavaPlugin implements Listener, Co
     @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
     public void move(PlayerMoveEvent e){
         if(e instanceof PlayerTeleportEvent||!active(e.getPlayer()))return;
-        Location from=e.getFrom(),to=e.getTo();
-        if(to!=null&&(from.getX()!=to.getX()||from.getY()!=to.getY()||from.getZ()!=to.getZ()))e.setCancelled(true);
+        if(nativeBackend.internal(e.getPlayer()))return;
+        Session s=sessions.get(e.getPlayer().getUniqueId());Location to=e.getTo();
+        int limit=Math.min(s.radius(),radius(e.getPlayer()));
+        if(to==null||to.getWorld()!=s.origin().getWorld()||limit<=0||to.distanceSquared(s.origin())>limit*(double)limit)e.setCancelled(true);
     }
     @EventHandler(priority=EventPriority.LOWEST)
-    public void teleport(PlayerTeleportEvent e){if(active(e.getPlayer()))end(e.getPlayer(),true);}
+    public void teleport(PlayerTeleportEvent e){
+        if(nativeBackend.internal(e.getPlayer()))return;
+        if(active(e.getPlayer()))e.setCancelled(true);
+    }
     @EventHandler(priority=EventPriority.LOWEST)
-    public void damage(EntityDamageEvent e){if(e.getEntity() instanceof Player p&&active(p))end(p,true);}
+    public void damage(EntityDamageEvent e){
+        UUID owner=nativeBackend.owner(e.getEntity());
+        if(owner==null)return;
+        e.setCancelled(true);
+        Player p=Bukkit.getPlayer(owner);
+        if(p==null||!active(p))return;
+        // Re-enter the real PvP damage pipeline rather than subtracting health directly.
+        // Armor stand damage differs from player damage; this proxy is experimental.
+        double amount=e.getDamage();
+        org.bukkit.entity.Entity source=e instanceof EntityDamageByEntityEvent hit?hit.getDamager():null;
+        if(source instanceof Player attacker&&active(attacker))return;
+        if(!Double.isFinite(amount)||amount<=0)return;
+        end(p,true);
+        if(p.getGameMode()!=GameMode.SURVIVAL||nativeBackend.pending(p))return;
+        if(source!=null)p.damage(amount,source);else p.damage(amount);
+    }
+    @EventHandler public void bodyDeath(EntityDeathEvent e){
+        UUID owner=nativeBackend.owner(e.getEntity());if(owner==null)return;
+        e.getDrops().clear();e.setDroppedExp(0);
+        Player p=Bukkit.getPlayer(owner);if(p!=null)end(p,true);
+    }
+    @EventHandler public void bodyManipulate(PlayerArmorStandManipulateEvent e){if(nativeBackend.owner(e.getRightClicked())!=null)e.setCancelled(true);}
+    @EventHandler public void join(PlayerJoinEvent e){recover(e.getPlayer());}
+    private void recover(Player p){
+        if(nativeBackend==null||!nativeBackend.pending(p))return;
+        try{nativeBackend.end(p);}catch(Exception ex){getLogger().severe("Recovery failed: "+ex.getMessage());p.kick(text("&cRoam recovery failed. Contact staff."));}
+    }
+    @EventHandler public void chunk(org.bukkit.event.world.ChunkLoadEvent e){
+        for(var entity:e.getChunk().getEntities())nativeBackend.cleanOrphan(entity);
+    }
     @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
     public void attack(EntityDamageByEntityEvent e){if(e.getDamager() instanceof Player p&&active(p))e.setCancelled(true);}
     @EventHandler public void quit(PlayerQuitEvent e){end(e.getPlayer(),false);}
@@ -154,7 +195,7 @@ public final class ValkyriaRoamPlugin extends JavaPlugin implements Listener, Co
         if(!root.equals("roam")&&!root.equals("valkyriaroam:roam"))e.setCancelled(true);
     }
     @EventHandler public void interact(PlayerInteractEvent e){if(active(e.getPlayer()))e.setCancelled(true);}
-    @EventHandler public void interactEntity(PlayerInteractEntityEvent e){if(active(e.getPlayer()))e.setCancelled(true);}
+    @EventHandler public void interactEntity(PlayerInteractEntityEvent e){if(active(e.getPlayer())||nativeBackend.owner(e.getRightClicked())!=null)e.setCancelled(true);}
     @EventHandler public void drop(PlayerDropItemEvent e){if(active(e.getPlayer()))e.setCancelled(true);}
     @EventHandler public void pickup(EntityPickupItemEvent e){if(e.getEntity() instanceof Player p&&active(p))e.setCancelled(true);}
     @EventHandler public void inventory(InventoryClickEvent e){if(e.getWhoClicked() instanceof Player p&&active(p))e.setCancelled(true);}
