@@ -65,24 +65,38 @@ public final class ValkyriaRoamPlugin extends JavaPlugin implements Listener, Co
         if(!getConfig().getBoolean("enabled",false)){message(p,"disabled");return true;}
         if(nativeBackend.pending(p)){recover(p);return true;}
         if(!combatClear(p)){message(p,"combat");return true;}
-        if(p.getGameMode()!=GameMode.SURVIVAL || p.isDead() || p.isInsideVehicle() || p.isFlying() || p.isInvulnerable() || p.isGliding()) {message(p,"unavailable");return true;}
+        String restriction=restriction(p);
+        if(restriction!=null){p.sendMessage(text("&c"+restriction));return true;}
         long remaining=cooldowns.getOrDefault(p.getUniqueId(),0L)-System.currentTimeMillis();
         if(remaining>0){p.sendMessage(text(getConfig().getString("messages.cooldown","&cWait %seconds%s.").replace("%seconds%",Long.toString((remaining+999)/1000))));return true;}
         RoamCameraBackend backend=nativeBackend;
-        if(backend==null||!backend.available()){message(p,"unavailable");return true;}
+        if(backend==null||!backend.available()){p.sendMessage(text("&cRoam camera backend is unavailable. Contact staff."));return true;}
         Location origin=p.getLocation().clone();
         int radius=radius(p);
-        if(radius<=0){message(p,"unavailable");return true;}
+        if(radius<=0){p.sendMessage(text("&cYour roaming distance is zero. Contact staff."));return true;}
         try {
             p.closeInventory();
             backend.begin(p,origin.clone(),radius);
             sessions.put(p.getUniqueId(),new Session(origin,radius,backend));
             message(p,"entered");
-        }catch(Exception ex){
-            try{backend.end(p);}catch(Exception ignored){}
-            getLogger().warning("Camera activation failed: "+ex.getMessage());message(p,"unavailable");
+        }catch(Exception | LinkageError ex){
+            getLogger().log(java.util.logging.Level.SEVERE,"Roam camera activation failed for "+p.getName(),ex);
+            try{backend.end(p);}catch(Exception | LinkageError recovery){
+                getLogger().log(java.util.logging.Level.SEVERE,"Roam activation rollback failed for "+p.getName(),recovery);
+                p.kick(text("&cRoam recovery failed. Reconnect to restore your player."));return true;
+            }
+            p.sendMessage(text("&cRoam camera activation failed. Check the server console for details."));
         }
         return true;
+    }
+    private String restriction(Player p){
+        if(p.getGameMode()!=GameMode.SURVIVAL)return "Roaming requires Survival mode.";
+        if(p.isDead())return "You cannot roam while dead.";
+        if(p.isInsideVehicle())return "Leave your vehicle before roaming.";
+        if(p.isGliding())return "Land before roaming.";
+        if(p.isFlying())return "Land and stop flying before roaming.";
+        if(p.isInvulnerable())return "Disable invulnerability or god mode before roaming.";
+        return null;
     }
     private int radius(Player p){
         int cap=Math.max(0,Math.min(3000,getConfig().getInt("maximum-distance",300)));
