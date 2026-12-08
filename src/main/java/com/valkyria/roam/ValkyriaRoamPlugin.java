@@ -152,7 +152,7 @@ public final class ValkyriaRoamPlugin extends JavaPlugin implements Listener, Co
         if(nativeBackend.internal(e.getPlayer()))return;
         if(active(e.getPlayer()))e.setCancelled(true);
     }
-    @EventHandler(priority=EventPriority.LOWEST)
+    @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
     public void damage(EntityDamageEvent e){
         UUID owner=nativeBackend.owner(e.getEntity());
         if(owner==null)return;
@@ -160,10 +160,11 @@ public final class ValkyriaRoamPlugin extends JavaPlugin implements Listener, Co
         Player p=Bukkit.getPlayer(owner);
         if(p==null||!active(p))return;
         // Re-enter the real PvP damage pipeline rather than subtracting health directly.
-        // Armor stand damage differs from player damage; this proxy is experimental.
+        // Replay the raw hit on the restored player, allowing the real PvP pipeline to calculate final damage.
         double amount=e.getDamage();
         org.bukkit.entity.Entity source=e instanceof EntityDamageByEntityEvent hit?hit.getDamager():null;
         if(source instanceof Player attacker&&active(attacker))return;
+        if(source instanceof org.bukkit.entity.Projectile projectile&&projectile.getShooter() instanceof Player attacker&&active(attacker))return;
         if(!Double.isFinite(amount)||amount<=0)return;
         end(p,true);
         if(p.getGameMode()!=GameMode.SURVIVAL||nativeBackend.pending(p))return;
@@ -175,6 +176,8 @@ public final class ValkyriaRoamPlugin extends JavaPlugin implements Listener, Co
         Player p=Bukkit.getPlayer(owner);if(p!=null)end(p,true);
     }
     @EventHandler public void bodyManipulate(PlayerArmorStandManipulateEvent e){if(nativeBackend.owner(e.getRightClicked())!=null)e.setCancelled(true);}
+    @EventHandler(priority=EventPriority.HIGHEST) public void bodyInteractAt(PlayerInteractAtEntityEvent e){if(active(e.getPlayer())||nativeBackend.owner(e.getRightClicked())!=null)e.setCancelled(true);}
+    @EventHandler(priority=EventPriority.HIGHEST) public void swap(PlayerSwapHandItemsEvent e){if(active(e.getPlayer()))e.setCancelled(true);}
     @EventHandler public void join(PlayerJoinEvent e){recover(e.getPlayer());}
     private void recover(Player p){
         if(nativeBackend==null||!nativeBackend.pending(p))return;
@@ -187,7 +190,11 @@ public final class ValkyriaRoamPlugin extends JavaPlugin implements Listener, Co
     public void attack(EntityDamageByEntityEvent e){if(e.getDamager() instanceof Player p&&active(p))e.setCancelled(true);}
     @EventHandler public void quit(PlayerQuitEvent e){end(e.getPlayer(),false);}
     @EventHandler public void death(PlayerDeathEvent e){end(e.getEntity(),false);}
-    @EventHandler public void mode(PlayerGameModeChangeEvent e){end(e.getPlayer(),true);}
+    @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true) public void mode(PlayerGameModeChangeEvent e){
+        if(nativeBackend.internal(e.getPlayer())||!active(e.getPlayer()))return;
+        e.setCancelled(true);
+        end(e.getPlayer(),true);
+    }
     @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
     public void command(PlayerCommandPreprocessEvent e){
         if(!active(e.getPlayer()))return;
@@ -195,7 +202,7 @@ public final class ValkyriaRoamPlugin extends JavaPlugin implements Listener, Co
         if(!root.equals("roam")&&!root.equals("valkyriaroam:roam"))e.setCancelled(true);
     }
     @EventHandler public void interact(PlayerInteractEvent e){if(active(e.getPlayer()))e.setCancelled(true);}
-    @EventHandler public void interactEntity(PlayerInteractEntityEvent e){if(active(e.getPlayer())||nativeBackend.owner(e.getRightClicked())!=null)e.setCancelled(true);}
+    @EventHandler(priority=EventPriority.HIGHEST) public void interactEntity(PlayerInteractEntityEvent e){if(active(e.getPlayer())||nativeBackend.owner(e.getRightClicked())!=null)e.setCancelled(true);}
     @EventHandler public void drop(PlayerDropItemEvent e){if(active(e.getPlayer()))e.setCancelled(true);}
     @EventHandler public void pickup(EntityPickupItemEvent e){if(e.getEntity() instanceof Player p&&active(p))e.setCancelled(true);}
     @EventHandler public void inventory(InventoryClickEvent e){if(e.getWhoClicked() instanceof Player p&&active(p))e.setCancelled(true);}
