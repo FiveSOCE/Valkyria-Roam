@@ -1,4 +1,4 @@
-# Experimental spectator/body proxy. Enable only on staging until PvP and recovery are tested.
+# Native mannequin body with spectator camera. Enable explicitly when ready.
 enabled: false
 default-distance: 25
 maximum-distance: 300
