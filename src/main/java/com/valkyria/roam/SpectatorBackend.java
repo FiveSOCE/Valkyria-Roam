@@ -65,7 +65,6 @@ final class SpectatorBackend implements RoamCameraBackend {
             eq.setHelmet(copy(p.getInventory().getHelmet()));eq.setChestplate(copy(p.getInventory().getChestplate()));
             eq.setLeggings(copy(p.getInventory().getLeggings()));eq.setBoots(copy(p.getInventory().getBoots()));
             eq.setItemInMainHand(copy(p.getInventory().getItemInMainHand()));eq.setItemInOffHand(copy(p.getInventory().getItemInOffHand()));
-            for(EquipmentSlot slot:List.of(EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET,EquipmentSlot.HAND,EquipmentSlot.OFF_HAND))eq.setDropChance(slot,0f);
         });
         bodies.put(id,body);
         internal.add(id);
