@@ -4,7 +4,7 @@ import com.valkyria.roam.api.RoamCameraBackend;
 import org.bukkit.*;
 import org.bukkit.entity.*;
 import org.bukkit.inventory.*;
-import org.bukkit.inventory.meta.SkullMeta;
+import io.papermc.paper.datacomponent.item.ResolvableProfile;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.event.player.PlayerTeleportEvent;
@@ -17,7 +17,7 @@ final class SpectatorBackend implements RoamCameraBackend {
     private final File file;
     private final YamlConfiguration journal;
     private final NamespacedKey marker;
-    private final Map<UUID,ArmorStand> bodies=new HashMap<>();
+    private final Map<UUID,Mannequin> bodies=new HashMap<>();
     private final Map<UUID,Chunk> tickets=new HashMap<>();
     private final Set<UUID> internal=new HashSet<>();
     SpectatorBackend(ValkyriaRoamPlugin plugin){
@@ -52,23 +52,20 @@ final class SpectatorBackend implements RoamCameraBackend {
         journal.set(key+".fly-speed",p.getFlySpeed());
         save();
         Chunk chunk=origin.getChunk();chunk.addPluginChunkTicket(plugin);tickets.put(id,chunk);
-        ArmorStand body=origin.getWorld().spawn(origin,ArmorStand.class,a->{
+        Mannequin body=origin.getWorld().spawn(origin,Mannequin.class,a->{
             a.getPersistentDataContainer().set(marker,PersistentDataType.STRING,key);
-            a.setGravity(false);a.setInvulnerable(false);a.setVisible(true);a.setArms(true);
-            a.setBasePlate(false);a.setPersistent(false);
-            a.customName(net.kyori.adventure.text.Component.text(p.getName()+" (Roaming)"));
+            a.setGravity(false);a.setInvulnerable(false);a.setImmovable(true);a.setPersistent(false);
+            a.setProfile(ResolvableProfile.resolvableProfile(p.getPlayerProfile()));
+            a.setMainHand(p.getMainHand());
+            a.setDescription(null);
+            a.setCanPickupItems(false);
+            a.customName(net.kyori.adventure.text.Component.text(p.getName()));
             a.setCustomNameVisible(true);
             EntityEquipment eq=a.getEquipment();
-            ItemStack head=p.getInventory().getHelmet();
-            if(head==null||head.getType().isAir()){
-                head=new ItemStack(Material.PLAYER_HEAD);
-                SkullMeta meta=(SkullMeta)head.getItemMeta();meta.setOwningPlayer(p);head.setItemMeta(meta);
-            }
-            eq.setHelmet(copy(head));eq.setChestplate(copy(p.getInventory().getChestplate()));
+            eq.setHelmet(copy(p.getInventory().getHelmet()));eq.setChestplate(copy(p.getInventory().getChestplate()));
             eq.setLeggings(copy(p.getInventory().getLeggings()));eq.setBoots(copy(p.getInventory().getBoots()));
             eq.setItemInMainHand(copy(p.getInventory().getItemInMainHand()));eq.setItemInOffHand(copy(p.getInventory().getItemInOffHand()));
-            for(EquipmentSlot slot:List.of(EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET,EquipmentSlot.HAND,EquipmentSlot.OFF_HAND))
-                for(ArmorStand.LockType lock:ArmorStand.LockType.values())a.addEquipmentLock(slot,lock);
+            for(EquipmentSlot slot:List.of(EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET,EquipmentSlot.HAND,EquipmentSlot.OFF_HAND))eq.setDropChance(slot,0f);
         });
         bodies.put(id,body);
         internal.add(id);
@@ -77,11 +74,11 @@ final class SpectatorBackend implements RoamCameraBackend {
     }
     private ItemStack copy(ItemStack item){return item==null?new ItemStack(Material.AIR):item.clone();}
     UUID owner(Entity e){
-        if(!(e instanceof ArmorStand))return null;
+        if(!(e instanceof Mannequin)&&!(e instanceof ArmorStand))return null;
         String raw=e.getPersistentDataContainer().get(marker,PersistentDataType.STRING);
         try{return raw==null?null:UUID.fromString(raw);}catch(IllegalArgumentException ex){return null;}
     }
-    boolean bodyValid(Player p){ArmorStand a=bodies.get(p.getUniqueId());return a!=null&&a.isValid()&&!a.isDead();}
+    boolean bodyValid(Player p){Mannequin a=bodies.get(p.getUniqueId());return a!=null&&a.isValid()&&!a.isDead();}
     void cleanOrphan(Entity e){UUID id=owner(e);if(id!=null&&bodies.get(id)!=e)e.remove();}
     @Override public Location cameraLocation(Player p){return p.getLocation();}
     @Override public void constrain(Player p,Location location)throws Exception{
@@ -105,7 +102,7 @@ final class SpectatorBackend implements RoamCameraBackend {
             p.setFlying(false);p.setAllowFlight(journal.getBoolean(key+".allow-flight"));
             p.setFlySpeed((float)journal.getDouble(key+".fly-speed",0.1));
             p.saveData();
-            ArmorStand body=bodies.remove(id);if(body!=null)body.remove();
+            Mannequin body=bodies.remove(id);if(body!=null)body.remove();
             Chunk chunk=tickets.remove(id);
             if(chunk!=null&&!tickets.containsValue(chunk))chunk.removePluginChunkTicket(plugin);
             journal.set(key,null);save();
